@@ -31,7 +31,7 @@
 #define ALIAS_DEFAULT_GIB 16
 #define ALIAS_MIN_GIB 4ULL
 #else
-#define ALIAS_DEFAULT_GIB 64
+#define ALIAS_DEFAULT_GIB 60
 #endif
 static uint64_t alias_len;
 static uint64_t alias_requested(void){const char *e=getenv("TOTK_ALIAS_GIB");uint64_t g=e?strtoull(e,NULL,0):ALIAS_DEFAULT_GIB;if(g<1||g>64)runtime_fail("TOTK_ALIAS_GIB must be 1..64");return g<<30;}
@@ -41,7 +41,7 @@ static uint64_t alias_size(void){if(!alias_len)alias_len=alias_requested();retur
 #if TARGET_OS_IPHONE
 #define LOW_SIZE (HEAP_OFF+HEAP_CAP)   /* iOS: no slack after the heap cap; address space is scarce */
 #else
-#define LOW_SIZE (6ULL<<30)
+#define LOW_SIZE (4ULL<<30)
 #endif
 #define STACK_OFF 0x10000000ULL
 #define STACK_SIZE 0x10000000ULL
@@ -106,8 +106,12 @@ static void memory_init(void) {
  if(!low_space){reserve_in_gap(UINT64_MAX,1);runtime_fail("reserve guest stack, heap and alias regions");}
  alias_space=low_space+LOW_SIZE;
 #else
- alias_space=reserve_fixed(ALIAS_SPACE_AT,ALIAS_SIZE);
- if(alias_space)for(uint64_t at=LOW_SEARCH_FROM;at+LOW_SIZE<=ALIAS_SPACE_AT&&!low_space;at+=1ULL<<30)low_space=reserve_fixed(at,LOW_SIZE);
+ low_space=reserve_fixed(0x7000000000ULL,LOW_SIZE);
+ if(low_space){
+  uint64_t base=0x7100000000ULL;
+  for(uint64_t off=0;off<ALIAS_SIZE;off+=0x1000000ULL)reserve_fixed(base+off,0x1000000ULL);
+  alias_space=(uint8_t*)(uintptr_t)base;
+ }
  if(!low_space){
   /* macOS 27: the shared cache fills 0x1_8000_0000..0xF_C000_0000 and the system reserves ~24 GiB at a random place in
      0x70_0000_0000..2^39, so neither fixed region fits. As on iOS, put stack+heap and the alias region side by side in one
@@ -189,7 +193,7 @@ static uint64_t alias_map(int unmap,uint64_t addr,uint64_t size){
    memset(alias_stale+p,0,4);}}
  }else if(fresh){
   uint64_t low=addr&~0x3fffULL,high=(addr+size+0x3fff)&~0x3fffULL;
-  if(mprotect((void *)low,high-low,PROT_READ|PROT_WRITE))runtime_fail("commit physical alias pages");
+  if(mprotect((void *)low,high-low,PROT_READ|PROT_WRITE)){if(mmap((void *)low,high-low,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_FIXED,-1,0)!=(void *)low)runtime_fail("commit physical alias pages");}
   for(unsigned i=0;i<count;i++)if(!alias_pages[first+i]){   /* new pages only: zero-filled like fresh pool pages */
    if(alias_stale[first+i]){memset((void *)(addr+(uint64_t)i*4096),0,4096);alias_stale[first+i]=0;}
    alias_pages[first+i]=1;}
